@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""touchpad-tray: turn the touchpad off while an external mouse is plugged in.
+
+AppIndicator (StatusNotifierItem) icon, for Cairo-Dock's Status Notifier
+applet. Click the icon for the menu; middle-click flips the touchpad.
+Deps: python-gobject, libayatana-appindicator, python-pyudev, xinput.
+"""
+
+import os
+import re
+import signal
+import subprocess
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+try:
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import AyatanaAppIndicator3 as AppIndicator  # noqa: E402
+except (ValueError, ImportError):
+    gi.require_version("AppIndicator3", "0.1")
+    from gi.repository import AppIndicator3 as AppIndicator  # noqa: E402
+from gi.repository import Gtk, GLib  # noqa: E402
+import pyudev  # noqa: E402
+
+# ---- settings -------------------------------------------------------------
+
+# Name fragments (case-insensitive) of devices that claim to be a mouse but
+# aren't. Run with --list to see what gets detected.
+IGNORE = [
+    "ITE Device",   # ROG built-in keyboard controller
+]
+
+ICON_ON = "input-touchpad"   # touchpad active
+ICON_OFF = "input-mouse"     # touchpad off, mouse in charge
+
+CONFIG_DIR = os.path.join(
+    os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+    "touchpad-tray",
+)
+MODE_FILE = os.path.join(CONFIG_DIR, "mode")
+MODES = {"auto": "Auto (off when a mouse is connected)",
+         "on": "Always on",
+         "off": "Always off"}
+
+# ---- device helpers -------------------------------------------------------
+
+
+def device_name(dev):
+    parent = dev.find_parent("input")
+    if parent is None:
+        return ""
+    try:
+        return parent.attributes.asstring("name")
+    except (KeyError, UnicodeDecodeError):
+        return ""
+
+
+def external_mice(ctx):
+    """Names of plugged-in external mice (USB / Bluetooth)."""
+    mice = []
+    for dev in ctx.list_devices(subsystem="input", ID_INPUT_MOUSE="1"):
+        if not dev.sys_name.startswith("event"):
+            continue
+        if dev.get("ID_INPUT_TOUCHPAD") == "1" or dev.get("ID_INPUT_POINTINGSTICK") == "1":
+            continue
+        path = dev.sys_path
+        if "/devices/virtual/" in path or "i2c" in path or "serio" in path:
+            continue
+        name = device_name(dev) or dev.sys_name
+        if any(s.lower() in name.lower() for s in IGNORE):
+            continue
+        if name not in mice:
+            mice.append(name)
+    return mice
+
+
+def touchpad_ids():
+    # matches enabled and disabled ("floating slave") touchpads alike
+    out = subprocess.run(["xinput", "list"], capture_output=True, text=True).stdout
+    ids = []
+    for line in out.splitlines():
+        if "touchpad" in line.lower():
+            m = re.search(r"id=(\d+)", line)
+            if m:
+                ids.append(m.group(1))
+    return ids
+
+
+def set_touchpad(enabled):
+    for tid in touchpad_ids():
+        subprocess.run(["xinput", "enable" if enabled else "disable", tid])
+
+
+def load_mode():
+    try:
+        with open(MODE_FILE) as f:
+            mode = f.read().strip()
+        return mode if mode in MODES else "auto"
+    except OSError:
+        return "auto"
+
+
+def save_mode(mode):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(MODE_FILE, "w") as f:
+        f.write(mode + "\n")
+
+# ---- tray -----------------------------------------------------------------
+
+
+class Tray:
+    def __init__(self):
+        self.ctx = pyudev.Context()
+        self.mode = load_mode()
+        self.enabled = True
+        self.pending = None
+        self.updating = False
+
+        self.ind = AppIndicator.Indicator.new(
+            "touchpad-tray", ICON_ON,
+            AppIndicator.IndicatorCategory.HARDWARE)
+        self.ind.set_title("Touchpad")
+        self.ind.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+        self.build_menu()
+
+        self.monitor = pyudev.Monitor.from_netlink(self.ctx)
+        self.monitor.filter_by("input")
+        self.monitor.start()
+        GLib.io_add_watch(self.monitor.fileno(), GLib.PRIORITY_DEFAULT,
+                          GLib.IO_IN, self.on_udev)
+
+        self.apply()
+
+    def build_menu(self):
+        menu = Gtk.Menu()
+
+        self.toggle_item = Gtk.MenuItem(label="Turn touchpad off")
+        self.toggle_item.connect("activate", self.on_toggle)
+        menu.append(self.toggle_item)
+
+        self.info_item = Gtk.MenuItem(label="")
+        self.info_item.set_sensitive(False)
+        menu.append(self.info_item)
+
+        menu.append(Gtk.SeparatorMenuItem())
+
+        self.mode_items = {}
+        group = None
+        for key, label in MODES.items():
+            item = Gtk.RadioMenuItem.new_with_label_from_widget(group, label)
+            group = group or item
+            item.connect("toggled", self.on_mode, key)
+            self.mode_items[key] = item
+            menu.append(item)
+
+        menu.append(Gtk.SeparatorMenuItem())
+        quit_item = Gtk.MenuItem(label="Quit")
+        quit_item.connect("activate", self.quit)
+        menu.append(quit_item)
+
+        menu.show_all()
+        self.ind.set_menu(menu)
+        self.ind.set_secondary_activate_target(self.toggle_item)  # middle-click
+
+    def on_udev(self, _source, _cond):
+        while self.monitor.poll(timeout=0):
+            pass
+        # a plug-in fires a burst of events and X needs a moment to add
+        # the device, so apply once shortly after the burst
+        if self.pending:
+            GLib.source_remove(self.pending)
+        self.pending = GLib.timeout_add(700, self.apply_later)
+        return True
+
+    def apply_later(self):
+        self.pending = None
+        self.apply()
+        return False
+
+    def apply(self):
+        mice = external_mice(self.ctx)
+        if self.mode == "auto":
+            self.enabled = not mice
+        else:
+            self.enabled = self.mode == "on"
+        set_touchpad(self.enabled)
+
+        state = "on" if self.enabled else "off"
+        self.ind.set_icon_full(ICON_ON if self.enabled else ICON_OFF,
+                               f"Touchpad {state}")
+        self.toggle_item.set_label(
+            "Turn touchpad off" if self.enabled else "Turn touchpad on")
+        self.info_item.set_label(
+            "Mouse: " + ", ".join(mice) if mice else "No mouse connected")
+
+        self.updating = True
+        self.mode_items[self.mode].set_active(True)
+        self.updating = False
+
+    def set_mode(self, mode):
+        self.mode = mode
+        save_mode(mode)
+        self.apply()
+
+    def on_mode(self, item, key):
+        if item.get_active() and not self.updating and key != self.mode:
+            self.set_mode(key)
+
+    def on_toggle(self, _item):
+        self.set_mode("off" if self.enabled else "on")
+
+    def quit(self, *_):
+        set_touchpad(True)  # never leave you stranded without a pointer
+        Gtk.main_quit()
+
+
+def main():
+    if "--list" in sys.argv:
+        ctx = pyudev.Context()
+        print("External mice:", external_mice(ctx) or "none")
+        print("Touchpad xinput ids:", touchpad_ids() or "none")
+        return
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    tray = Tray()
+    signal.signal(signal.SIGTERM, lambda *_: tray.quit())
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()
