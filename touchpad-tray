@@ -31,8 +31,13 @@ IGNORE = [
     "ITE Device",   # ROG built-in keyboard controller
 ]
 
-ICON_ON = "input-touchpad"   # touchpad active
-ICON_OFF = "input-mouse"     # touchpad off, mouse in charge
+ICON_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "icons")
+if os.path.isfile(os.path.join(ICON_DIR, "touchpad-tray-on.svg")):
+    ICON_ON = "touchpad-tray-on"     # touchpad active
+    ICON_OFF = "touchpad-tray-off"   # touchpad off, mouse in charge
+else:  # fall back to the icon theme
+    ICON_ON = "input-touchpad"
+    ICON_OFF = "input-mouse"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
@@ -122,6 +127,7 @@ class Tray:
         self.ind = AppIndicator.Indicator.new(
             "touchpad-tray", ICON_ON,
             AppIndicator.IndicatorCategory.HARDWARE)
+        self.ind.set_icon_theme_path(ICON_DIR)
         self.ind.set_title("Touchpad")
         self.ind.set_status(AppIndicator.IndicatorStatus.ACTIVE)
         self.build_menu()
