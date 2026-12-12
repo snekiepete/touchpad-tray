@@ -116,6 +116,8 @@ class Tray:
         self.enabled = True
         self.pending = None
         self.updating = False
+        self.override = None   # temporary middle-click toggle
+        self.last_mice = None
 
         self.ind = AppIndicator.Indicator.new(
             "touchpad-tray", ICON_ON,
@@ -180,10 +182,17 @@ class Tray:
 
     def apply(self):
         mice = external_mice(self.ctx)
-        if self.mode == "auto":
+        if mice != self.last_mice:
+            self.override = None   # mouse plugged/unplugged: back to normal
+            self.last_mice = mice
+        if self.override is not None:
+            self.enabled = self.override
+        elif self.mode == "auto":
             self.enabled = not mice
         else:
             self.enabled = self.mode == "on"
+        if not mice:
+            self.enabled = True  # never strand you without a pointer
         set_touchpad(self.enabled)
 
         state = "on" if self.enabled else "off"
@@ -208,7 +217,8 @@ class Tray:
             self.set_mode(key)
 
     def on_toggle(self, _item):
-        self.set_mode("off" if self.enabled else "on")
+        self.override = not self.enabled
+        self.apply()
 
     def quit(self, *_):
         set_touchpad(True)  # never leave you stranded without a pointer
