@@ -240,6 +240,8 @@ def main():
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     tray = Tray()
     signal.signal(signal.SIGTERM, lambda *_: tray.quit())
+    # F10 (kenny-fnkey touchpad) sends SIGUSR1: same as the menu's on/off item
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda *_: (tray.on_toggle(None), True)[1])
     Gtk.main()
 
 
