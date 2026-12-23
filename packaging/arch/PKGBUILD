@@ -1,0 +1,24 @@
+# Maintainer: Jeff Peterson (snekiepete)
+pkgname=touchpad-tray
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Tray icon to switch the touchpad on and off, and off automatically while a mouse is plugged in (X11)"
+arch=('any')
+url="https://github.com/snekiepete/touchpad-tray"
+license=('MIT')
+depends=('python' 'python-gobject' 'libayatana-appindicator' 'python-pyudev' 'xorg-xinput')
+makedepends=('git')
+source=("touchpad-tray::git+https://github.com/snekiepete/touchpad-tray.git#branch=main")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd touchpad-tray
+  printf "1.0.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+package() {
+  cd touchpad-tray
+  install -Dm755 touchpad-tray "$pkgdir/usr/bin/touchpad-tray"
+  install -Dm644 -t "$pkgdir/usr/share/touchpad-tray/icons" icons/*.svg
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

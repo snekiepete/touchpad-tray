@@ -31,7 +31,10 @@ IGNORE = [
     "ITE Device",   # ROG built-in keyboard controller
 ]
 
-ICON_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "icons")
+# icons next to the script (running from the repo), or where the package installs them
+ICON_DIR = next((d for d in (os.path.join(os.path.dirname(os.path.realpath(__file__)), "icons"),
+                             "/usr/share/touchpad-tray/icons") if os.path.isdir(d)),
+                "/usr/share/touchpad-tray/icons")
 if os.path.isfile(os.path.join(ICON_DIR, "touchpad-tray-on.svg")):
     ICON_ON = "touchpad-tray-on"     # touchpad active
     ICON_OFF = "touchpad-tray-off"   # touchpad off, mouse in charge
