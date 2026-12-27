@@ -73,7 +73,12 @@ def external_mice(ctx):
         if dev.get("ID_INPUT_TOUCHPAD") == "1" or dev.get("ID_INPUT_POINTINGSTICK") == "1":
             continue
         path = dev.sys_path
-        if "/devices/virtual/" in path or "i2c" in path or "serio" in path:
+        # Bluetooth LE mice come in through uhid, which lives under
+        # /devices/virtual/misc/uhid/, so keep those; other virtual devices
+        # (uinput, ydotool and the like) aren't real mice
+        if "/devices/virtual/" in path and "/uhid/" not in path:
+            continue
+        if "i2c" in path or "serio" in path:
             continue
         name = device_name(dev) or dev.sys_name
         if any(s.lower() in name.lower() for s in IGNORE):
