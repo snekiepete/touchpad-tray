@@ -145,6 +145,9 @@ class Tray:
         self.monitor.start()
         GLib.io_add_watch(self.monitor.fileno(), GLib.PRIORITY_DEFAULT,
                           GLib.IO_IN, self.on_udev)
+        # backstop: Bluetooth mice that wake up or reconnect don't always
+        # send a udev event we catch, so look again every few seconds
+        GLib.timeout_add_seconds(3, self.check_mice)
 
         self.apply()
 
@@ -187,6 +190,11 @@ class Tray:
         if self.pending:
             GLib.source_remove(self.pending)
         self.pending = GLib.timeout_add(700, self.apply_later)
+        return True
+
+    def check_mice(self):
+        if self.pending is None and external_mice(self.ctx) != self.last_mice:
+            self.apply()
         return True
 
     def apply_later(self):
