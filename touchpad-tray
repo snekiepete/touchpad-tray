@@ -89,14 +89,21 @@ def external_mice(ctx):
 
 
 def touchpad_ids():
-    # matches enabled and disabled ("floating slave") touchpads alike
+    """xinput ids of the touchpad, enabled or disabled ("floating slave") alike. Many laptop touchpads
+    (ASUS, Elan, Synaptics over I2C) also show up as a second "... Mouse" device with the same name in
+    front; that one moves the pointer too, so it's switched along with the "... Touchpad" one."""
     out = subprocess.run(["xinput", "list"], capture_output=True, text=True).stdout
-    ids = []
+    devs = []
     for line in out.splitlines():
-        if "touchpad" in line.lower():
-            m = re.search(r"id=(\d+)", line)
-            if m:
-                ids.append(m.group(1))
+        m = re.search(r"[↳~]?\s*(.+?)\s+id=(\d+)", line)
+        if m:
+            devs.append((m.group(1).strip(" ⎜⎡⎣↳"), m.group(2)))
+    pads = [(n, i) for n, i in devs if "touchpad" in n.lower()]
+    prefixes = {re.sub(r"\s*touchpad\s*$", "", n, flags=re.I) for n, _ in pads}
+    ids = list(dict.fromkeys(i for _, i in pads))
+    for n, i in devs:
+        if i not in ids and any(p and n.startswith(p) and re.search(r"\bmouse\b", n, re.I) for p in prefixes):
+            ids.append(i)
     return ids
 
 
